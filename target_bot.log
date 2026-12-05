@@ -6,3 +6,11 @@
 [2026-12-05 08:09:26]   [xs_reversal ] started fresh at $10000 on bar 2026-12-05 04:00:00 - trades only NEW bars from here
 [2026-12-05 08:09:26]   [meanrev_x3  ] started fresh at $10000 on bar 2026-12-05 04:00:00 - trades only NEW bars from here
 [2026-12-05 08:09:26]   [btc_hold    ] started fresh at $10000 on bar 2026-12-05 04:00:00 - trades only NEW bars from here
+[2026-12-05 17:54:49] === TARGET tick | 28 coins | last closed bar 2026-12-05 12:00:00 UTC ===
+[2026-12-05 17:54:49]   [donch40_bank] $ 10637.59 ( +6.38%)  mode on   held 28 coins  (+2 new bars)  | 2 bars processed 
+[2026-12-05 17:54:49]   [donch40     ] $ 10637.59 ( +6.38%)  mode on   held 28 coins  (+2 new bars)  | 2 bars processed 
+[2026-12-05 17:54:49]   [btc_regime  ] $ 10000.00 ( +0.00%)  mode on   held  0 coins  (+2 new bars)  | 2 bars processed 
+[2026-12-05 17:54:49]   [dip_uptrend ] $ 10000.00 ( +0.00%)  mode on   held  0 coins  (+2 new bars)  | 2 bars processed 
+[2026-12-05 17:54:49]   [xs_reversal ] $ 10284.90 ( +2.85%)  mode on   held  6 coins  (+2 new bars)  | 2 bars processed 
+[2026-12-05 17:54:49]   [meanrev_x3  ] $  8479.59 (-15.20%)  mode on   held 24 coins  (+2 new bars)  | 2 bars processed 
+[2026-12-05 17:54:49]   [btc_hold    ] $  9421.77 ( -5.78%)  mode on   held  1 coins  (+2 new bars)  | 2 bars processed 
