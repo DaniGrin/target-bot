@@ -30,3 +30,11 @@
 [2026-12-06 07:18:05]   [xs_reversal ] $  9989.97 ( -0.10%)  mode on   held  6 coins  (+2 new bars)  | 5 bars processed 
 [2026-12-06 07:18:05]   [meanrev_x3  ] $ 10030.42 ( +0.30%)  mode on   held 25 coins  (+2 new bars)  | 5 bars processed 
 [2026-12-06 07:18:05]   [btc_hold    ] $  9839.41 ( -1.61%)  mode on   held  1 coins  (+2 new bars)  | 5 bars processed 
+[2026-12-06 17:00:07] === TARGET tick | 28 coins | last closed bar 2026-12-06 12:00:00 UTC ===
+[2026-12-06 17:00:07]   [donch40_bank] $  9314.65 ( -6.85%)  mode on   held 28 coins  (+3 new bars)  | 8 bars processed 
+[2026-12-06 17:00:07]   [donch40     ] $  9314.65 ( -6.85%)  mode on   held 28 coins  (+3 new bars)  | 8 bars processed 
+[2026-12-06 17:00:07]   [btc_regime  ] $ 10000.00 ( +0.00%)  mode on   held  0 coins  (+3 new bars)  | 8 bars processed 
+[2026-12-06 17:00:07]   [dip_uptrend ] $ 10000.00 ( +0.00%)  mode on   held  0 coins  (+3 new bars)  | 8 bars processed 
+[2026-12-06 17:00:07]   [xs_reversal ] $  9369.40 ( -6.31%)  mode on   held  6 coins  (+3 new bars)  | 8 bars processed 
+[2026-12-06 17:00:07]   [meanrev_x3  ] $ 11754.12 (+17.54%)  mode on   held 25 coins  (+3 new bars)  | 8 bars processed 
+[2026-12-06 17:00:07]   [btc_hold    ] $ 10348.58 ( +3.49%)  mode on   held  1 coins  (+3 new bars)  | 8 bars processed 
