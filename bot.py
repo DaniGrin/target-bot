@@ -1,21 +1,23 @@
-"""TARGET BOT - paper money only. Seven arms on 28 coins, 4-hour bars, one question:
+"""TARGET BOT - paper money only. 72 arms, two markets (28 coins on 4h bars, 70 ETFs on daily bars), one question:
 does any rule deliver +10% per 2-3 months (or +5% per month)?  The honest history is in README.md.
 
   python bot.py --once      fetch the newest closed bars, advance every arm, write state + curve + log
   python bot.py --dry       fetch and show the weights each arm wants right now, change nothing
   python bot.py --reset     put every arm back to $10,000 at the latest closed bar
 """
-import os, sys, json, time, argparse, traceback, urllib.request
+import os, sys, json, time, argparse, datetime, traceback, urllib.request
 import numpy as np, pandas as pd
 import core
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(HERE, "data")
+ETF_DATA = os.path.join(DATA, "etf")
 UA = {"User-Agent": "Mozilla/5.0"}
 BAR = core.BAR
 COINS = ("AAVE ADA APT ARB ATOM AVAX BCH BNB BTC DOGE DOT ETC ETH FIL HBAR INJ LINK LTC NEAR OP PEPE SHIB SOL "
          "SUI TRX UNI XLM XRP").split()
 KRAKEN = {"BTC": "XBT", "DOGE": "XDG"}
+ETF_START = "2022-12-01"
 
 
 def log(msg):
@@ -25,7 +27,7 @@ def log(msg):
         f.write(line + "\n")
 
 
-# ------------------------------------------------------------------ data
+# ------------------------------------------------------------------ crypto data
 def kraken(coin, tries=5):
     u = "https://api.kraken.com/0/public/OHLC?pair=%sUSD&interval=240" % KRAKEN.get(coin, coin)
     last = None
@@ -54,19 +56,20 @@ def regrid(df):
     return df
 
 
-def load_data(coin):
-    df = pd.read_csv(os.path.join(DATA, coin + ".csv"), index_col=0, parse_dates=True)
+def load_data(coin, folder=None):
+    df = pd.read_csv(os.path.join(folder or DATA, coin + ".csv"), index_col=0, parse_dates=True)
     df.index = pd.DatetimeIndex(df.index).as_unit("ns")
     return df
 
 
-def save_data(coin, df):
-    os.makedirs(DATA, exist_ok=True)
-    df.to_csv(os.path.join(DATA, coin + ".csv"), float_format="%.8g", index_label="ts")
+def save_data(coin, df, folder=None):
+    folder = folder or DATA
+    os.makedirs(folder, exist_ok=True)
+    df.to_csv(os.path.join(folder, coin + ".csv"), float_format="%.8g", index_label="ts")
 
 
 def closed_before(now=None):
-    """Open time of the newest bar that has fully closed."""
+    """Open time of the newest 4h bar that has fully closed."""
     now = pd.Timestamp.now(tz="UTC").tz_localize(None) if now is None else now
     return now.floor("4h") - BAR
 
@@ -93,6 +96,66 @@ def frames(data):
     return C, H, L
 
 
+# ------------------------------------------------------------------ ETF data (daily, Yahoo, adjusted)
+def yahoo(t, start=ETF_START, tries=5):
+    p1 = int(datetime.datetime.fromisoformat(start).replace(tzinfo=datetime.timezone.utc).timestamp())
+    u = ("https://query1.finance.yahoo.com/v8/finance/chart/%s?period1=%d&period2=%d&interval=1d&events=div%%2Csplits"
+         % (t, p1, int(time.time()) + 86400))
+    last = None
+    for a in range(tries):
+        try:
+            j = json.loads(urllib.request.urlopen(urllib.request.Request(u, headers=UA), timeout=30).read())
+            r = j["chart"]["result"][0]
+            q = r["indicators"]["quote"][0]
+            adj = r["indicators"]["adjclose"][0]["adjclose"]
+            df = pd.DataFrame({"open": q["open"], "high": q["high"], "low": q["low"], "close": q["close"], "adj": adj},
+                              index=pd.to_datetime(r["timestamp"], unit="s").normalize())
+            df = df.dropna(subset=["close", "adj"])
+            df = df[~df.index.duplicated(keep="last")]
+            k = df.adj / df.close
+            return pd.DataFrame({"open": df.open * k, "high": df.high * k, "low": df.low * k, "close": df.adj}).dropna()
+        except Exception as ex:
+            last = ex
+            time.sleep(1.5 + 2 * a)
+    raise RuntimeError("yahoo %s: %s" % (t, last))
+
+
+def last_closed_day(now=None):
+    """Newest weekday strictly before today (UTC). Today's Yahoo bar is still forming or only just closed."""
+    d = (pd.Timestamp.now(tz="UTC").tz_localize(None) if now is None else now).normalize() - pd.Timedelta(days=1)
+    while d.weekday() >= 5:
+        d -= pd.Timedelta(days=1)
+    return d
+
+
+def etf_stored():
+    try:
+        return {t: load_data(t, ETF_DATA) for t in core.ETFS}
+    except FileNotFoundError:
+        return None
+
+
+def update_etf(now=None):
+    """Refetch every ETF only when a newer closed day should exist. Full refetch each time, so dividend
+    adjustments never leave a seam in the stored history."""
+    want = last_closed_day(now)
+    have = etf_stored()
+    if have is not None and min(d.index[-1] for d in have.values()) >= want:
+        return have, False
+    out = {}
+    for t in core.ETFS:
+        df = yahoo(t)
+        out[t] = df[df.index <= want]
+        save_data(t, out[t], ETF_DATA)
+        time.sleep(0.2)
+    return out, True
+
+
+def etf_frames(data):
+    C, H, L = frames(data)
+    return C.ffill(limit=3), H.ffill(limit=3), L.ffill(limit=3)
+
+
 # ------------------------------------------------------------------ state
 def sfile(arm): return os.path.join(HERE, "state_%s.json" % arm)
 def cfile(arm): return os.path.join(HERE, "curve_%s.csv" % arm)
@@ -115,35 +178,33 @@ def write_curve(arm, rows):
             f.write("%s,%.2f,%s,%.3f\n" % (t, eq, mode, ex))
 
 
-# ------------------------------------------------------------------ main
-def tick(C, H, L, reset=False, dry=False):
-    R = C.pct_change().fillna(0.0)
+# ------------------------------------------------------------------ ticks
+def tick(C, H, L, arms, reset=False, dry=False):
+    R = C.pct_change(fill_method=None).fillna(0.0)
     end = C.index[-1]
-    for arm, cfg in core.ARMS.items():
+    for arm in arms:
         W = core.weights(arm, C, H, L)
         if dry:
             w = W.iloc[-1]
             top = w[w != 0].sort_values()
-            log("  [%-12s] wants %s" % (arm, ", ".join("%s %+.3f" % (k, v) for k, v in top.items()) or "flat"))
+            log("  [%-26s] wants %s" % (arm, ", ".join("%s %+.3f" % (k, v) for k, v in top.items()) or "flat"))
             continue
         st = load_state(arm)
         if st is None or reset:
             st = core.fresh(end)
             save_state(arm, st)
-            for f in (cfile(arm),):
-                if os.path.exists(f) and reset:
-                    os.remove(f)
+            if reset and os.path.exists(cfile(arm)):
+                os.remove(cfile(arm))
             write_curve(arm, [(end, st["eq"], st["mode"], 0.0)])
-            log("  [%-12s] started fresh at $%.0f on bar %s - trades only NEW bars from here" % (arm, st["eq"], end))
+            log("  [%-26s] started fresh at $%.0f on bar %s - trades only NEW bars from here" % (arm, st["eq"], end))
             continue
         bars = list(C.index[C.index > pd.Timestamp(st["last_ts"])])
         if bars:
             rows = core.advance(st, arm, W, R, bars)
             save_state(arm, st)
             write_curve(arm, rows)
-        log("  [%-12s] $%9.2f (%+6.2f%%)  mode %-3s  held %2d coins  %s  | %d bars processed %s"
-            % (arm, st["eq"], (st["eq"] / core.CAPITAL - 1) * 100, st["mode"], len(st["held"]),
-               "(%+d new bars)" % len(bars), st["bars"], ""))
+        log("  [%-26s] $%9.2f (%+6.2f%%)  mode %-3s  held %2d  (%+d new bars)"
+            % (arm, st["eq"], (st["eq"] / core.CAPITAL - 1) * 100, st["mode"], len(st["held"]), len(bars)))
 
 
 def main():
@@ -154,8 +215,16 @@ def main():
     a = ap.parse_args()
     data = update_data()
     C, H, L = frames(data)
-    log("=== TARGET tick | %d coins | last closed bar %s UTC ===" % (C.shape[1], C.index[-1]))
-    tick(C, H, L, reset=a.reset, dry=a.dry)
+    log("=== TARGET tick | crypto: %d coins, last closed bar %s UTC ===" % (C.shape[1], C.index[-1]))
+    tick(C, H, L, core.arms_of("crypto"), reset=a.reset, dry=a.dry)
+    try:
+        edata, fetched = update_etf()
+        C, H, L = etf_frames(edata)
+        log("=== ETF | %d tickers, last closed day %s%s ===" % (C.shape[1], C.index[-1].date(), " (refetched)" if fetched else ""))
+        tick(C, H, L, core.arms_of("etf"), reset=a.reset, dry=a.dry)
+    except Exception:
+        log("ETF part failed, crypto arms are unaffected:\n" + traceback.format_exc())
+        sys.exit(1)
 
 
 if __name__ == "__main__":

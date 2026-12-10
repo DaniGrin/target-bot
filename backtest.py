@@ -1,12 +1,20 @@
 """Replay every arm over the stored history with the SAME account code the live bot uses.
-Usage: python backtest.py [start-date]     (default 2025-01-01; the data starts 2024-06-01 for indicator warm-up)"""
+Usage: python backtest.py [start-date]     (default 2025-01-01; crypto data starts 2024-06-01, ETF data 2022-12-01,
+the rest is indicator warm-up)"""
 import sys
 import numpy as np, pandas as pd
 import bot, core
 
 
-def replay(arm, C, H, L, start):
-    R = C.pct_change().fillna(0.0)
+def market_frames():
+    cdata = {c: bot.load_data(c) for c in bot.COINS}
+    edata = bot.etf_stored()
+    return {"crypto": bot.frames(cdata), "etf": bot.etf_frames(edata)}
+
+
+def replay(arm, F, start):
+    C, H, L = F[core.ARMS[arm]["market"]]
+    R = C.pct_change(fill_method=None).fillna(0.0)
     W = core.weights(arm, C, H, L)
     bars = list(C.index[C.index > pd.Timestamp(start)])
     st = core.fresh(pd.Timestamp(start))
@@ -14,7 +22,7 @@ def replay(arm, C, H, L, start):
     return pd.Series([r[1] for r in rows], index=[r[0] for r in rows]), st
 
 
-def summarize(eq):
+def summarize(eq, daily_bars):
     d = eq.resample("1D").last().dropna()
     w60 = (d / d.shift(60) - 1).dropna()
     mo = d.resample("MS").last().pct_change().dropna()
@@ -25,11 +33,16 @@ def summarize(eq):
 
 if __name__ == "__main__":
     start = sys.argv[1] if len(sys.argv) > 1 else "2025-01-01"
-    data = {c: bot.load_data(c) for c in bot.COINS}
-    C, H, L = bot.frames(data)
-    print("data %s .. %s, %d coins, account starts %s" % (C.index[0], C.index[-1], C.shape[1], start))
-    print("%-13s %9s %8s %9s %9s %8s" % ("arm", "return%", "maxDD%", "60d>=10%", "worst60d", "mo>=5%"))
-    for arm in core.ARMS:
-        eq, st = replay(arm, C, H, L, start)
-        s = summarize(eq)
-        print("%-13s %+9.0f %8.0f %8.0f%% %+8.0f%% %7.0f%%" % (arm, s["ret"], s["dd"], s["p60"], s["worst60"], s["m5"]))
+    F = market_frames()
+    print("crypto %s .. %s | etf %s .. %s | account starts %s" % (
+        F["crypto"][0].index[0].date(), F["crypto"][0].index[-1].date(), F["etf"][0].index[0].date(), F["etf"][0].index[-1].date(), start))
+    print("%-30s %-6s %8s %7s %9s %9s %7s" % ("arm", "market", "return%", "maxDD%", "60d>=10%", "worst60d", "mo>=5%"))
+    rows = []
+    for arm, cfg in core.ARMS.items():
+        eq, st = replay(arm, F, start)
+        s = summarize(eq, cfg["market"] == "etf")
+        rows.append((arm, cfg["market"], s))
+        print("%-30s %-6s %+8.0f %7.0f %8.0f%% %+8.0f%% %6.0f%%" % (arm, cfg["market"], s["ret"], s["dd"], s["p60"], s["worst60"], s["m5"]))
+    ok = [a for a, m, s in rows if s["p60"] >= 80 or s["m5"] >= 80]
+    print("\narms that would already meet the 80%% rule on this replay: %s" % (ok or "none"))
+    print("arms with p60>=50%%: %d of %d ; median p60 %.0f%%" % (sum(s["p60"] >= 50 for _, _, s in rows), len(rows), np.nanmedian([s["p60"] for _, _, s in rows])))
