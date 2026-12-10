@@ -47,10 +47,11 @@ def hold_state(entry, exit_):
 def every_mask(index, every):
     """True on bars whose absolute bar number is a multiple of `every`, independent of where the data starts.
     4h data counts 4-hour slots since 1970; daily data counts business days since 1970."""
-    if len(index) > 1 and (index[1:] - index[:-1]).median() >= pd.Timedelta(hours=20):
+    step = (index[1:] - index[:-1]).median() if len(index) > 1 else BAR
+    if step >= pd.Timedelta(hours=20):
         n = np.busday_count(np.datetime64("1970-01-01"), index.values.astype("datetime64[D]"))
     else:
-        n = np.asarray((index - pd.Timestamp(0)) // BAR)
+        n = np.asarray((index - pd.Timestamp(0)) // step)
     return pd.Series(n % every == 0, index=index)
 
 
@@ -220,8 +221,23 @@ def etf_hold(C, H, L, tickers=("SPY",)):
 ARMS = {}
 
 
-def reg(name, market, fn, lev=1, bank=False, desc="", **kw):
-    ARMS[name] = dict(fn=lambda C, H, L, fn=fn, kw=kw: fn(C, H, L, **kw), lev=lev, bank=bank, market=market, desc=desc)
+EXTRA = {}     # side data set by the bot / tests before weights are computed: etf_open (DataFrame), fng (Series)
+
+
+def reg(name, market, fn, lev=1, bank=False, desc="", cost=None, ret="cc", rt=False, **kw):
+    """ret: 'cc' close-to-close, 'co' overnight (close -> next open), 'oc' intraday (open -> close).
+    rt: the position is opened and closed inside every bar (overnight / intraday arms): costs 2 x weight each bar."""
+    ARMS[name] = dict(fn=lambda C, H, L, fn=fn, kw=kw: fn(C, H, L, **kw), lev=lev, bank=bank, market=market, desc=desc,
+                      cost=COST if cost is None else cost, ret=ret, rt=rt)
+
+
+def returns_for(name, C):
+    mode = ARMS[name]["ret"]
+    if mode == "cc":
+        return C.pct_change(fill_method=None).fillna(0.0)
+    O = EXTRA["etf_open"].reindex(index=C.index, columns=C.columns)
+    r = (O / C.shift(1) - 1) if mode == "co" else (C / O - 1)
+    return r.fillna(0.0)
 
 
 # ----- the original seven (unchanged since 5 Dec 2026)
@@ -300,7 +316,7 @@ def advance(st, name, W, R, bars):
     """Run the account over `bars` (closed bars, ascending). W: weights decided at each bar's close; R: bar returns.
     Returns [(ts, equity, mode, gross_exposure)]."""
     cfg = ARMS[name]
-    lev, bank = cfg["lev"], cfg["bank"]
+    lev, bank, cost, rt = cfg["lev"], cfg["bank"], cfg.get("cost", COST), cfg.get("rt", False)
     idx = R.index
     cols = list(R.columns)
     out = []
@@ -310,7 +326,8 @@ def advance(st, name, W, R, bars):
             st["win_start"], st["win_base"], st["mode"] = str(t), st["eq"], "on"
         tgt = W.iloc[i - 1] if st["mode"] == "on" else pd.Series(0.0, index=cols)
         held = pd.Series(st["held"]).reindex(cols).fillna(0.0)
-        r = float((tgt * R.iloc[i]).sum()) - COST * float((tgt - held).abs().sum())
+        turn = 2.0 * float(tgt.abs().sum()) if rt else float((tgt - held).abs().sum())
+        r = float((tgt * R.iloc[i]).sum()) - cost * turn
         st["eq"] = float(st["eq"] * max(0.0, 1.0 + lev * r))
         st["held"] = {c: float(v) for c, v in tgt.items() if v != 0.0}
         if bank and st["mode"] == "on" and (st["eq"] >= st["win_base"] * (1 + BANK_UP)
@@ -320,3 +337,6 @@ def advance(st, name, W, R, bars):
         st["bars"] += 1
         out.append((t, st["eq"], st["mode"], float(tgt.abs().sum()) * lev))
     return out
+
+
+import lab  # noqa: E402,F401  (registers the 100 arms added on 10 Dec 2026)

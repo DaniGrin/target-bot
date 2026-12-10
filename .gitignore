@@ -1,3 +1,5 @@
 __pycache__/
 *.pyc
 test_out.txt
+bt_out.txt
+test_out*.txt

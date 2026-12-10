@@ -1,4 +1,4 @@
-"""TARGET BOT - paper money only. 72 arms, two markets (28 coins on 4h bars, 70 ETFs on daily bars), one question:
+"""TARGET BOT - paper money only. 172 arms, three markets (28 coins on 4h bars, 19 coins on 15m bars, 70 ETFs on daily bars), one question:
 does any rule deliver +10% per 2-3 months (or +5% per month)?  The honest history is in README.md.
 
   python bot.py --once      fetch the newest closed bars, advance every arm, write state + curve + log
@@ -18,6 +18,10 @@ COINS = ("AAVE ADA APT ARB ATOM AVAX BCH BNB BTC DOGE DOT ETC ETH FIL HBAR INJ L
          "SUI TRX UNI XLM XRP").split()
 KRAKEN = {"BTC": "XBT", "DOGE": "XDG"}
 ETF_START = "2022-12-01"
+C15_DATA = os.path.join(DATA, "c15")
+C15_COINS = "BTC ETH SOL XRP DOGE ADA AVAX LINK LTC DOT UNI AAVE BCH ETC NEAR XLM ATOM FIL SHIB".split()
+C15_DAYS = 120                 # history kept for the 15m arms (EMA 3200 bars = 33 days must be warm)
+BAR15 = pd.Timedelta(minutes=15)
 
 
 def log(msg):
@@ -141,6 +145,7 @@ def update_etf(now=None):
     want = last_closed_day(now)
     have = etf_stored()
     if have is not None and min(d.index[-1] for d in have.values()) >= want:
+        update_vix(want)
         return have, False
     out = {}
     for t in core.ETFS:
@@ -148,12 +153,141 @@ def update_etf(now=None):
         out[t] = df[df.index <= want]
         save_data(t, out[t], ETF_DATA)
         time.sleep(0.2)
+    update_vix(want)
     return out, True
 
 
 def etf_frames(data):
     C, H, L = frames(data)
     return C.ffill(limit=3), H.ffill(limit=3), L.ffill(limit=3)
+
+
+# ------------------------------------------------------------------ 15-minute crypto (Coinbase), stored and appended
+def _cb_call(coin, s, e, tries=6):
+    iso = lambda t: datetime.datetime.fromtimestamp(t, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    u = ("https://api.exchange.coinbase.com/products/%s-USD/candles?granularity=900&start=%s&end=%s" % (coin, iso(s), iso(e)))
+    last = None
+    for a in range(tries):
+        try:
+            return json.loads(urllib.request.urlopen(urllib.request.Request(u, headers=UA), timeout=30).read())
+        except Exception as ex:
+            last = ex
+            time.sleep(1 + 2 * a)
+    raise RuntimeError("coinbase %s: %s" % (coin, last))
+
+
+def coinbase15(coin, start_ts, end_ts):
+    rows, e = [], end_ts
+    while e > start_ts:
+        s_ = max(start_ts, e - 300 * 900)
+        rows += _cb_call(coin, s_, e)
+        e = s_
+        time.sleep(0.12)
+    if not rows:
+        return pd.DataFrame(columns=["open", "high", "low", "close"])
+    df = pd.DataFrame(rows, columns=["ts", "low", "high", "open", "close", "vol"]).drop_duplicates("ts").sort_values("ts")
+    df.index = pd.to_datetime(df.ts, unit="s")
+    return df[["open", "high", "low", "close"]].astype(float)
+
+
+def regrid15(df):
+    df = df[~df.index.duplicated(keep="last")].sort_index()
+    df = df.reindex(pd.date_range(df.index[0], df.index[-1], freq="15min"))
+    df["close"] = df["close"].ffill()
+    for c in ("open", "high", "low"):
+        df[c] = df[c].fillna(df["close"])
+    return df
+
+
+def closed15(now=None):
+    now = pd.Timestamp.now(tz="UTC").tz_localize(None) if now is None else now
+    return now.floor("15min") - BAR15
+
+
+def update_c15(now=None):
+    end = closed15(now)
+    out = {}
+    for c in C15_COINS:
+        try:
+            old = load_data(c, C15_DATA)
+            start = int(old.index[-1].timestamp()) - 900
+        except FileNotFoundError:
+            old = None
+            start = int((end - pd.Timedelta(days=C15_DAYS)).timestamp())
+        new = coinbase15(c, start, int((end + BAR15).timestamp()))
+        new = new[new.index <= end]
+        if old is not None:
+            new = new[~new.index.isin(old.index)]
+            df = regrid15(pd.concat([old, new]))
+        else:
+            df = regrid15(new)
+        df = df[df.index <= end]
+        save_data(c, df, C15_DATA)
+        out[c] = df
+    return out
+
+
+# ------------------------------------------------------------------ side data: Fear&Greed (daily), VIX (daily)
+def update_fng():
+    path = os.path.join(DATA, "fng.csv")
+    try:
+        j = json.loads(urllib.request.urlopen(urllib.request.Request("https://api.alternative.me/fng/?limit=0&format=json", headers=UA), timeout=30).read())
+        s = pd.Series({pd.Timestamp(int(d["timestamp"]), unit="s").normalize(): float(d["value"]) for d in j["data"]}).sort_index()
+        s.to_csv(path, header=["value"], index_label="ts")
+    except Exception as ex:
+        log("fear&greed fetch failed (%s) - using the stored copy" % ex)
+    s = pd.read_csv(path, index_col=0, parse_dates=True)["value"]
+    s.index = pd.DatetimeIndex(s.index).as_unit("ns")
+    return s
+
+
+def yahoo_close(sym, start=ETF_START, tries=5):
+    p1 = int(datetime.datetime.fromisoformat(start).replace(tzinfo=datetime.timezone.utc).timestamp())
+    u = "https://query1.finance.yahoo.com/v8/finance/chart/%s?period1=%d&period2=%d&interval=1d" % (sym, p1, int(time.time()) + 86400)
+    last = None
+    for a in range(tries):
+        try:
+            r = json.loads(urllib.request.urlopen(urllib.request.Request(u, headers=UA), timeout=30).read())["chart"]["result"][0]
+            s = pd.Series(r["indicators"]["quote"][0]["close"], index=pd.to_datetime(r["timestamp"], unit="s").normalize()).dropna()
+            return s[~s.index.duplicated(keep="last")]
+        except Exception as ex:
+            last = ex
+            time.sleep(1.5 + 2 * a)
+    raise RuntimeError("yahoo %s: %s" % (sym, last))
+
+
+def update_vix(want):
+    path = os.path.join(ETF_DATA, "VIX.csv")
+    if os.path.exists(path):
+        s = pd.read_csv(path, index_col=0, parse_dates=True)["close"]
+        s.index = pd.DatetimeIndex(s.index).as_unit("ns")
+        if s.index[-1] >= want:
+            return s
+    else:
+        s = None
+    try:
+        s = yahoo_close("%5EVIX")
+        s = s[s.index <= want]
+        os.makedirs(ETF_DATA, exist_ok=True)
+        s.to_csv(path, header=["close"], index_label="ts")
+    except Exception as ex:
+        if s is None:
+            raise
+        log("VIX fetch failed (%s) - using the stored copy" % ex)
+    return s
+
+
+def etf_open(data):
+    return pd.DataFrame({c: d.open for c, d in data.items()})
+
+
+def set_extra(fng=None, vix=None, opens=None):
+    if fng is not None:
+        core.EXTRA["fng"] = fng
+    if vix is not None:
+        core.EXTRA["vix"] = vix
+    if opens is not None:
+        core.EXTRA["etf_open"] = opens
 
 
 # ------------------------------------------------------------------ state
@@ -179,15 +313,20 @@ def write_curve(arm, rows):
 
 
 # ------------------------------------------------------------------ ticks
-def tick(C, H, L, arms, reset=False, dry=False):
-    R = C.pct_change(fill_method=None).fillna(0.0)
+def tick(C, H, L, arms, reset=False, dry=False, label=""):
     end = C.index[-1]
+    Rs = {}
+    started, moved, rets = 0, 0, []
     for arm in arms:
+        mode = core.ARMS[arm]["ret"]
+        if mode not in Rs:
+            Rs[mode] = core.returns_for(arm, C)
+        R = Rs[mode]
         W = core.weights(arm, C, H, L)
         if dry:
             w = W.iloc[-1]
             top = w[w != 0].sort_values()
-            log("  [%-26s] wants %s" % (arm, ", ".join("%s %+.3f" % (k, v) for k, v in top.items()) or "flat"))
+            log("  [%-30s] wants %s" % (arm, ", ".join("%s %+.3f" % (k, v) for k, v in top.items()) or "flat"))
             continue
         st = load_state(arm)
         if st is None or reset:
@@ -196,15 +335,20 @@ def tick(C, H, L, arms, reset=False, dry=False):
             if reset and os.path.exists(cfile(arm)):
                 os.remove(cfile(arm))
             write_curve(arm, [(end, st["eq"], st["mode"], 0.0)])
-            log("  [%-26s] started fresh at $%.0f on bar %s - trades only NEW bars from here" % (arm, st["eq"], end))
+            started += 1
             continue
         bars = list(C.index[C.index > pd.Timestamp(st["last_ts"])])
         if bars:
             rows = core.advance(st, arm, W, R, bars)
             save_state(arm, st)
             write_curve(arm, rows)
-        log("  [%-26s] $%9.2f (%+6.2f%%)  mode %-3s  held %2d  (%+d new bars)"
-            % (arm, st["eq"], (st["eq"] / core.CAPITAL - 1) * 100, st["mode"], len(st["held"]), len(bars)))
+            moved += 1
+        rets.append((st["eq"] / core.CAPITAL - 1) * 100)
+    if not dry:
+        txt = "  %s: %d arms | %d started fresh at bar %s | %d advanced" % (label, len(arms), started, end, moved)
+        if rets:
+            txt += " | mean %+.2f%%  best %+.2f%%  worst %+.2f%%" % (np.mean(rets), max(rets), min(rets))
+        log(txt)
 
 
 def main():
@@ -213,17 +357,30 @@ def main():
     ap.add_argument("--dry", action="store_true")
     ap.add_argument("--reset", action="store_true")
     a = ap.parse_args()
+    failed = False
+    set_extra(fng=update_fng())
     data = update_data()
     C, H, L = frames(data)
-    log("=== TARGET tick | crypto: %d coins, last closed bar %s UTC ===" % (C.shape[1], C.index[-1]))
-    tick(C, H, L, core.arms_of("crypto"), reset=a.reset, dry=a.dry)
+    log("=== TARGET tick | crypto 4h: %d coins, last closed bar %s UTC ===" % (C.shape[1], C.index[-1]))
+    tick(C, H, L, core.arms_of("crypto"), reset=a.reset, dry=a.dry, label="crypto")
+    try:
+        d15 = update_c15()
+        C, H, L = frames(d15)
+        log("=== crypto 15m: %d coins, last closed bar %s UTC ===" % (C.shape[1], C.index[-1]))
+        tick(C, H, L, core.arms_of("c15"), reset=a.reset, dry=a.dry, label="c15")
+    except Exception:
+        failed = True
+        log("15m part failed, the other arms are unaffected:\n" + traceback.format_exc())
     try:
         edata, fetched = update_etf()
         C, H, L = etf_frames(edata)
+        set_extra(vix=update_vix(C.index[-1]), opens=etf_open(edata).reindex(C.index))
         log("=== ETF | %d tickers, last closed day %s%s ===" % (C.shape[1], C.index[-1].date(), " (refetched)" if fetched else ""))
-        tick(C, H, L, core.arms_of("etf"), reset=a.reset, dry=a.dry)
+        tick(C, H, L, core.arms_of("etf"), reset=a.reset, dry=a.dry, label="etf")
     except Exception:
-        log("ETF part failed, crypto arms are unaffected:\n" + traceback.format_exc())
+        failed = True
+        log("ETF part failed, the crypto arms are unaffected:\n" + traceback.format_exc())
+    if failed:
         sys.exit(1)
 
 
