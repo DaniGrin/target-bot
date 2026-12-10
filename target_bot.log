@@ -176,3 +176,9 @@
 [2026-12-10 13:59:02]   [e_xsrev_EQ+COM_n5_k5      ] started fresh at $10000 on bar 2026-12-09 00:00:00 - trades only NEW bars from here
 [2026-12-10 13:59:02]   [e_xsrev_UNLEV_n10_k3      ] started fresh at $10000 on bar 2026-12-09 00:00:00 - trades only NEW bars from here
 [2026-12-10 13:59:02]   [e_hold_SPY                ] started fresh at $10000 on bar 2026-12-09 00:00:00 - trades only NEW bars from here
+[2026-12-10 20:47:58] === TARGET tick | crypto 4h: 28 coins, last closed bar 2026-12-10 16:00:00 UTC ===
+[2026-12-10 20:48:00]   crypto: 93 arms | 48 started fresh at bar 2026-12-10 16:00:00 | 45 advanced | mean +0.30%  best +15.51%  worst -5.67%
+[2026-12-10 20:48:07] === crypto 15m: 19 coins, last closed bar 2026-12-10 20:30:00 UTC ===
+[2026-12-10 20:48:07]   c15: 10 arms | 10 started fresh at bar 2026-12-10 20:30:00 | 0 advanced
+[2026-12-10 20:48:07] === ETF | 70 tickers, last closed day 2026-12-09 ===
+[2026-12-10 20:48:07]   etf: 69 arms | 42 started fresh at bar 2026-12-09 00:00:00 | 0 advanced | mean +0.00%  best +0.00%  worst +0.00%
