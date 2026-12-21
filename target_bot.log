@@ -362,3 +362,9 @@
 [2026-12-21 05:19:52]   c15: 10 arms | 0 started fresh at bar 2026-12-21 05:00:00 | 10 advanced | mean -3.22%  best +0.00%  worst -6.33%
 [2026-12-21 05:19:52] === ETF | 70 tickers, last closed day 2026-12-18 ===
 [2026-12-21 05:19:53]   etf: 69 arms | 0 started fresh at bar 2026-12-18 00:00:00 | 0 advanced | mean -0.52%  best +10.81%  worst -8.69%
+[2026-12-21 14:56:37] === TARGET tick | crypto 4h: 28 coins, last closed bar 2026-12-21 08:00:00 UTC ===
+[2026-12-21 14:56:40]   crypto: 93 arms | 0 started fresh at bar 2026-12-21 08:00:00 | 93 advanced | mean -0.90%  best +21.58%  worst -11.21%
+[2026-12-21 14:56:45] === crypto 15m: 19 coins, last closed bar 2026-12-21 14:30:00 UTC ===
+[2026-12-21 14:56:46]   c15: 10 arms | 0 started fresh at bar 2026-12-21 14:30:00 | 10 advanced | mean -2.59%  best +0.00%  worst -4.44%
+[2026-12-21 14:56:46] === ETF | 70 tickers, last closed day 2026-12-18 ===
+[2026-12-21 14:56:46]   etf: 69 arms | 0 started fresh at bar 2026-12-18 00:00:00 | 0 advanced | mean -0.52%  best +10.81%  worst -8.69%
